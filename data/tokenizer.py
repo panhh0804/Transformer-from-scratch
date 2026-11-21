@@ -110,4 +110,4 @@ def load_vocab(spacy_de, spacy_en):
     print("Finished.\nVocabulary sizes:")
     print(len(vocab_src))
     print(len(vocab_tgt))
-    return vocab_src, vocab_tgt
+    return vocab_src, vocab_tgt 
