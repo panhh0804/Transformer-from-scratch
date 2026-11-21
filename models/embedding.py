@@ -1,5 +1,6 @@
 import torch.nn as nn
 import math
+
 class Embeddings(nn.Module):
     # vocab：词表大小
     # d_model：每个 Token 的 Embedding 维度
