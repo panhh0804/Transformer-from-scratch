@@ -14,13 +14,56 @@ nn\.Module：模型是带状态的计算树
 
 - 非学习但要随模型保存或迁移的缓冲区
 
+## 环境准备
+
+### 1. 创建环境与安装依赖
+
+由于 `torch==2.3.0` 与 `torchtext==0.18.0` 对高版本 Python 及 NumPy 存在版本约束，建议使用 **Python 3.10 或 3.11** 创建独立虚拟环境，并按项目根目录下的 `requirements.txt` 安装依赖（训练脚本默认使用 CUDA GPU）：
+
+```bash
+conda create -n transformer python=3.10 -y
+conda activate transformer
+pip install -r requirements.txt
+pip install portalocker
+```
+
+> 说明：`portalocker` 用于支持 `torchtext` 下载与缓存 `Multi30k` 数据集；`requirements.txt` 已锁定 `numpy<2` 以保证与 `torch 2.3.0` 兼容。
+
+### 2. 下载分词器模型
+
+项目基于 `spaCy` 对德语与英语文本进行分词。首次运行训练脚本时程序会自动检测并下载对应语言包，也可提前手动安装：
+
+```bash
+python -m spacy download de_core_news_sm
+python -m spacy download en_core_web_sm
+```
+
+### 3. 运行整个项目
+
+1. **启动训练与词表构建**  
+   在项目根目录下直接运行主入口脚本：
+
+   ```bash
+   python train.py
+   ```
+
+   执行流程如下：
+   - 若本地不存在词表文件 `vocab.pt`，程序会自动加载 `Multi30k` 德英翻译数据集，统计词频并构建源语言与目标语言词表后保存至 `vocab.pt`；
+   - 若本地不存在最终权重 `multi30k_model_final.pt`，程序会按 `train.py` 中 `load_trained_model()` 内的 `config` 配置启动训练，每个 Epoch 结束后保存对应检查点（如 `multi30k_model_00.pt`）并在验证集上计算损失，训练完成后输出 `multi30k_model_final.pt`；
+   - 默认配置为单卡训练（`"distributed": False`）；如需在多卡环境下启用 DDP 分布式训练，可将 `train.py` 中的 `"distributed"` 设为 `True`。
+
+2. **加载训练权重与推理验证**  
+   当根目录下已生成 `vocab.pt` 与 `multi30k_model_final.pt` 后，再次运行 `python train.py` 会直接加载已保存的模型权重并切换至评估模式（`model.eval()`）；也可在 Python 环境中调用 `inference/decoding.py` 中的 `greedy_decode` 对输入序列执行贪心自回归解码生成译文。
+
 ## Attention
 
 ### Scaled Dot Product Attention
 
-<img src="./pictures/scaled_dot_product_attention.png" alt="Scaled Dot-Product Attention" width="260">
-
-<img src="./pictures/attention_matrix_calculation.png" alt="Attention Matrix Calculation" width="460">
+<p align="center">
+  <img src="./pictures/scaled_dot_product_attention.png" alt="Scaled Dot-Product Attention" width="240" valign="middle">
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="./pictures/attention_matrix_calculation.png" alt="Attention Matrix Calculation" width="440" valign="middle">
+</p>
 
 
 
@@ -43,7 +86,9 @@ def attention(query, key, value, mask = None, dropout = None):
 ```
 ### Multi\-Headed Attention
 
-<img src="./pictures/multi_head_attention.png" alt="Multi-Head Attention" width="320">
+<p align="center">
+  <img src="./pictures/multi_head_attention.png" alt="Multi-Head Attention" width="320">
+</p>
 
 ```Python
 # 继承 nn.Module
@@ -125,7 +170,9 @@ class PositionWiseFeedForward(nn.Module):
 
 [The Illustrated Word2Vec](https://jalammar.github.io/illustrated-word2vec/?utm_source=chatgpt.com)
 
-<img src="./pictures/embedding_lookup.jpeg" alt="Embedding Lookup" width="540">
+<p align="center">
+  <img src="./pictures/embedding_lookup.jpeg" alt="Embedding Lookup" width="540">
+</p>
 
 ```Python
 class Embeddings(nn.Module):
@@ -209,7 +256,7 @@ div_term = torch.exp(
 两者相乘：
 
 $$
-[\text{max\_len}, 1] \times [1, d_{\text{model}} / 2]
+[\mathrm{max}\rule{0.4em}{0.4pt}\mathrm{len}, 1] \times [1, d_{\text{model}} / 2]
 $$
 
 **Broadcasting 从最后一个维度开始对齐，缺少的维度自动补在最前面。**
@@ -286,7 +333,9 @@ class SublayerConnection(nn.Module):
 
 **定义一个 Encoder 层**，内部包含一个 Multi\-Head Self\-Attention 和一个 FFN，以及两组 Pre\-LN \+ 残差连接。
 
-<img src="./pictures/encoder_layer.png" alt="Encoder Layer" width="450">
+<p align="center">
+  <img src="./pictures/encoder_layer.png" alt="Encoder Layer" width="450">
+</p>
 
 ```Python
 class EncoderLayer(nn.Module):
@@ -341,7 +390,9 @@ def func(x):
 
 **将多个 EncoderLayer 堆叠起来**，形成完整的 Transformer Encoder。
 
-<img src="./pictures/encoder_stack.png" alt="Encoder Stack" width="420">
+<p align="center">
+  <img src="./pictures/encoder_stack.png" alt="Encoder Stack" width="420">
+</p>
 
 $$
 \mathrm{Encoder} = \underbrace{\mathrm{EncoderLayer}_1 \rightarrow \mathrm{EncoderLayer}_2 \rightarrow \cdots \rightarrow \mathrm{EncoderLayer}_N}_{N\text{ 个编码层}} \rightarrow \mathrm{LayerNorm}
@@ -370,7 +421,9 @@ class Encoder(nn.Module):
 
 ## Decoder
 
-<img src="./pictures/decoder_stack.png" alt="Decoder Stack" width="420">
+<p align="center">
+  <img src="./pictures/decoder_stack.png" alt="Decoder Stack" width="420">
+</p>
 
 ```Python
 class DecoderLayer(nn.Module):
@@ -430,7 +483,9 @@ class Decoder(nn.Module):
 
 输出层
 
-<img src="./pictures/generator_linear_softmax.png" alt="Generator Output Layer" width="400">
+<p align="center">
+  <img src="./pictures/generator_linear_softmax.png" alt="Generator Output Layer" width="400">
+</p>
 
 ```Python
 class Generator(nn.Module):
@@ -458,9 +513,13 @@ class Generator(nn.Module):
 
 ## Transformer
 
-<img src="./pictures/transformer_architecture.png" alt="Transformer Architecture" width="420">
+<p align="center">
+  <img src="./pictures/transformer_architecture.png" alt="Transformer Architecture" width="420">
+</p>
 
-<img src="./pictures/encoder_decoder_overview.png" alt="Encoder-Decoder Overview" width="620">
+<p align="center">
+  <img src="./pictures/encoder_decoder_overview.png" alt="Encoder-Decoder Overview" width="620">
+</p>
 
 ```Python
 class EncoderDecoder(nn.Module):
@@ -547,9 +606,9 @@ def make_model(
 
 # Data
 
-<img src="./pictures/dataloader_pipeline.png" alt="DataLoader Pipeline" width="520">
-
-<img src="./pictures/dataloader_batching.jpeg" alt="DataLoader Batching" width="580">
+<p align="center">
+  <img src="./pictures/dataloader_pipeline.png" alt="DataLoader Pipeline" width="520">
+</p>
 
 ## Tokenizer
 
@@ -903,13 +962,17 @@ def data_gen(V, batch_size, nbatches):
 
 ### Label Smoothing 
 
-> 传统的 One\-Hot 标签要求将正确类别的概率预测为 $$1$$，其他类别预测为 $$0$$
+> 传统的 One\-Hot 标签要求将正确类别的概率预测为 1，其他类别预测为 0。
 > 
-> **Label Smoothing** 是一种正则化技术，将原本 One\-Hot 标签中正确类别的概率从 $$1$$ 降低到 $$1 - \epsilon$$，并将剩余的 $$\epsilon$$ 分配给其他类别（转换为平滑的概率分布），降低模型过度自信的倾向。
+> **Label Smoothing** 是一种正则化技术，通过引入平滑系数 `smoothing`（记为 ε），将原本 One\-Hot 标签中正确类别的目标概率从 1 降低为 `1 - smoothing`，并将剩余概率分配给其他类别（转换为平滑的概率分布），降低模型过度自信的倾向。
 > 
-> **smoothing（平滑系数）**：表示从正确类别原本的概率 $$1$$ 中拿出多少概率，分配给其他类别。
+> **smoothing（平滑系数）**：表示从正确类别原本的概率 1 中拿出多少概率，分配给其他类别。
 > 
-> **confidence（正确类别的目标概率）**：$$\mathrm{confidence} = 1 - \mathrm{smoothing}$$
+> **confidence（正确类别的目标概率）**：
+> 
+> $$
+> \mathrm{confidence} = 1 - \mathrm{smoothing} = 1 - \epsilon
+> $$
 > 
 > 
 
@@ -972,12 +1035,16 @@ true_dist = x.data.clone()
 true_dist.fill_(self.smoothing / (self.size - 2))
 ```
 
-计算：$$\frac{0.1}{6 - 2} = 0.025$$
+计算：
+
+$$
+\frac{0.1}{6 - 2} = 0.025
+$$
 
 所有元素都被覆盖成 0\.025：
 
 $$
-\text{true\_dist} = \begin{bmatrix}
+\mathrm{true}\rule{0.4em}{0.4pt}\mathrm{dist} = \begin{bmatrix}
 .025 & .025 & .025 & .025 & .025 & .025 \\
 .025 & .025 & .025 & .025 & .025 & .025 \\
 .025 & .025 & .025 & .025 & .025 & .025
@@ -1209,7 +1276,9 @@ T & T & T & T
 \end{bmatrix}
 $$
 
-<img src="./pictures/subsequent_mask.png" alt="Subsequent Mask" width="420">
+<p align="center">
+  <img src="./pictures/subsequent_mask.png" alt="Subsequent Mask" width="420">
+</p>
 
 ```Python
 import torch
@@ -1291,7 +1360,11 @@ $$
 
 **阶段二：Decay**
 
-- 学习率按照 $$1 / \sqrt{\mathrm{step}}$$ 衰减。
+- 学习率随训练步数的平方根倒数衰减：
+
+$$
+\mathrm{lr} \propto \frac{1}{\sqrt{\mathrm{step}}}
+$$
 
 - 随训练进行逐渐减小学习率。
 
