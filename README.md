@@ -18,16 +18,15 @@ nn\.Module：模型是带状态的计算树
 
 ### 1. 创建环境与安装依赖
 
-由于 `torch==2.3.0` 与 `torchtext==0.18.0` 对高版本 Python 及 NumPy 存在版本约束，建议使用 **Python 3.10 或 3.11** 创建独立虚拟环境，并按项目根目录下的 `requirements.txt` 安装依赖（训练脚本默认使用 CUDA GPU）：
+建议使用 **Python 3.10+** 创建独立虚拟环境，并按项目根目录下的 `requirements.txt` 安装依赖（训练脚本自动按 `CUDA -> MPS -> CPU` 顺序选择可用计算设备）：
 
 ```bash
 conda create -n transformer python=3.10 -y
 conda activate transformer
 pip install -r requirements.txt
-pip install portalocker
 ```
 
-> 说明：`portalocker` 用于支持 `torchtext` 下载与缓存 `Multi30k` 数据集；`requirements.txt` 已锁定 `numpy<2` 以保证与 `torch 2.3.0` 兼容。
+> 说明：项目通过 HuggingFace `datasets` 库加载 `Multi30k` 英德翻译数据集（`bentrevett/multi30k`），无需依赖已停止维护的 `torchtext`。
 
 ### 2. 下载分词器模型
 
@@ -156,12 +155,14 @@ $$
 
 ```Python
 class PositionWiseFeedForward(nn.Module):
-    def __init__(self, d_model, d_ff):
+    def __init__(self, d_model, d_ff, dropout = 0.1):
         super(PositionWiseFeedForward, self).__init__()
-        self.w_1 = nn.Linear(d_model, d_ff)
-        self.w_2 = nn.Linear(d_ff, d_model)
+        # nn.Linear() 默认 bias=True
+        self.w_1 = nn.Linear(d_model, d_ff) # 包含 W1 和 b1
+        self.w_2 = nn.Linear(d_ff, d_model) # 包含 W2 和 b2
+        self.dropout = nn.Dropout(dropout)
     def forward(self, x):
-        return self.w_2(self.w_1(x).relu())
+        return self.w_2(self.dropout(self.w_1(x).relu()))
 ```
 
 ## Embeddings
@@ -656,6 +657,52 @@ def yield_tokens(data_iter, tokenizer, index):
 ```
 
 ```Python
+from collections import Counter
+from datasets import load_dataset
+
+class Vocab:
+    def __init__(self, tokens, default_index=0):
+        self.itos = list(tokens)
+        self.stoi = {tok: i for i, tok in enumerate(self.itos)}
+        self.default_index = default_index
+
+    def __len__(self):
+        return len(self.itos)
+
+    def __getitem__(self, token):
+        return self.stoi.get(token, self.default_index)
+
+    def __call__(self, tokens):
+        return [self[tok] for tok in tokens]
+
+    def set_default_index(self, index):
+        self.default_index = index
+
+    def get_stoi(self):
+        return self.stoi
+
+    def get_itos(self):
+        return self.itos
+
+def build_vocab_from_iterator(iterator, min_freq=1, specials=None):
+    counter = Counter()
+    for tokens in iterator:
+        counter.update(tokens)
+    vocab_tokens = list(specials or [])
+    special_set = set(vocab_tokens)
+    for tok, freq in counter.items():
+        if freq >= min_freq and tok not in special_set:
+            vocab_tokens.append(tok)
+    return Vocab(vocab_tokens)
+
+def load_multi30k():
+    # 使用 HuggingFace datasets 加载 Multi30k 英德翻译数据集
+    dataset = load_dataset("bentrevett/multi30k")
+    train = [(row["de"], row["en"]) for row in dataset["train"]]
+    val = [(row["de"], row["en"]) for row in dataset["validation"]]
+    test = [(row["de"], row["en"]) for row in dataset["test"]]
+    return train, val, test
+
 # 构建德语和英语词表
 def build_vocabulary(spacy_de, spacy_en):
 
@@ -667,13 +714,12 @@ def build_vocabulary(spacy_de, spacy_en):
     def tokenize_en(text):
         return tokenize(text, spacy_en)
 
-    print("Building German Vocabulary ...")
+    # 加载 Multi30k 训练集（仅使用训练集统计词频，避免验证集与测试集词表泄漏）
+    train, _, _ = load_multi30k()
 
-    # 加载 Multi30k 英德翻译数据集
-    # train：训练集，val：验证集，test：测试集
-    train, val, test = datasets.Multi30k(language_pair=("de", "en"))
+    print("Building German Vocabulary ...")
     vocab_src = build_vocab_from_iterator(
-        yield_tokens(train + val + test, tokenize_de, index=0),
+        yield_tokens(train, tokenize_de, index=0),
 
         # 普通 Token 至少出现 2 次才加入词表
         min_freq=2,
@@ -681,9 +727,8 @@ def build_vocabulary(spacy_de, spacy_en):
     )
 
     print("Building English Vocabulary ...")
-    train, val, test = datasets.Multi30k(language_pair=("de", "en"))
     vocab_tgt = build_vocab_from_iterator(
-        yield_tokens(train + val + test, tokenize_en, index=1),
+        yield_tokens(train, tokenize_en, index=1),
         min_freq=2,
         specials=["<s>", "</s>", "<blank>", "<unk>"],
     )
@@ -694,7 +739,6 @@ def build_vocabulary(spacy_de, spacy_en):
     vocab_tgt.set_default_index(vocab_tgt["<unk>"])
 
     return vocab_src, vocab_tgt
-
 ```
 
 ```Python
@@ -720,11 +764,9 @@ def load_vocab(spacy_de, spacy_en):
 import torch
 from torch.nn.functional import pad
 from torch.utils.data import DataLoader
-from torchtext.data.functional import to_map_style_dataset
 from torch.utils.data.distributed import DistributedSampler
-import torchtext.datasets as datasets
 
-from .tokenizer import tokenize
+from .tokenizer import tokenize, load_multi30k
 
 def collate_batch(
         batch,  # 一个 Batch 的原始数据，每条数据包含 (src_text, tgt_text)
@@ -857,29 +899,14 @@ def create_dataloaders(
             pad_id = vocab_src.get_stoi()["<blank>"],
         )
 
-    # 加载 Multi30k 英德翻译数据集
-    # 分别获取训练集、验证集和测试集
-
-    train_iter, valid_iter, test_iter = datasets.Multi30k(
-        language_pair = ("de", "en")
-    )
-
-    # 将训练集转换为 Map-style Dataset
-    # 支持通过索引访问数据，并获取数据集长度
-
-    train_iter_map = to_map_style_dataset(
-        train_iter
-    )
+    # 加载 Multi30k 英德翻译数据集（返回列表形式的 Map-style 数据集）
+    train_iter_map, valid_iter_map, _ = load_multi30k()
 
     # 根据是否使用分布式训练，创建训练集采样器
     # DistributedSampler：将数据集分配给不同的训练进程
     # 如果不使用分布式训练，则 sampler = None
     train_sampler = (
         DistributedSampler(train_iter_map) if is_distributed else None
-    )
-
-    valid_iter_map = to_map_style_dataset(
-        valid_iter
     )
 
     valid_sampler = (
@@ -921,10 +948,11 @@ def create_dataloaders(
 
 ```Python
 # 生成用于 Copy Task 的随机数据
-def data_gen(V, batch_size, nbatches):
+def data_gen(V, batch_size, nbatches, device="cpu"):
     # V：词表大小
     # batch_size：每个 Batch 包含的序列数量
     # nbatches：总共生成多少个 Batch
+    # device：数据所在设备（支持 cpu / mps / cuda）
 
     # 循环生成 nbatches 个 Batch
     for i in range(nbatches):
@@ -934,7 +962,7 @@ def data_gen(V, batch_size, nbatches):
         # data.shape = [batch_size, 10]
         # 每条序列长度为 10
 
-        data = torch.randint(1, V, size=(batch_size, 10))
+        data = torch.randint(1, V, size=(batch_size, 10), device=device)
 
         # 将每条序列的第一个 Token 设置为 1
         # 1 作为起始 Token
@@ -1031,7 +1059,7 @@ $$
 **第一步：初始化所有类别的概率**
 
 ```Python
-true_dist = x.data.clone()
+true_dist = x.detach().clone()
 true_dist.fill_(self.smoothing / (self.size - 2))
 ```
 
@@ -1058,7 +1086,7 @@ $$
 ```Python
 true_dist.scatter_(
     1,
-    target.data.unsqueeze(1),
+    target.unsqueeze(1),
     self.confidence
 )
 ```
@@ -1100,13 +1128,13 @@ $$
 **第四步：清零 Target 为 PAD 的整行**
 
 ```Python
-mask = torch.nonzero(target.data == self.padding_idx)
+mask = torch.nonzero(target == self.padding_idx)
 ```
 
 target = \[4, 2, 5\]，mask = \[\[1\]\]，表示第 1 行对应的 Target 是 PAD，将第 1 行全部清零。
 
 ```Python
-true_dist.index_fill_(0, mask.squeeze(), 0.0)
+true_dist.index_fill_(0, mask.squeeze(1), 0.0)
 ```
 
 **Label Smoothing 输出的 true\_dist**
@@ -1171,7 +1199,7 @@ class LabelSmoothing(nn.Module):
         assert x.size(1) == self.size
 
         # 复制预测结果的 Tensor，作为目标分布的初始化容器
-        true_dist = x.data.clone()
+        true_dist = x.detach().clone()
 
         # 将所有类别的概率初始化为平滑分配的概率
         # 每个非目标、非 Padding 类别分配 smoothing / (size - 2)，即减去两种类别
@@ -1180,18 +1208,18 @@ class LabelSmoothing(nn.Module):
         # 将正确类别对应的概率设置为 confidence
         # target.shape = [batch_size] - unsqueeze(1)-> = [batch_size, 1]
         # scatter_：根据 target 指定的位置填入 confidence
-        true_dist.scatter_(1, target.data.unsqueeze(1), self.confidence)
+        true_dist.scatter_(1, target.unsqueeze(1), self.confidence)
 
         # 将 Padding 类别对应列的概率设置为 0
         true_dist[:, self.padding_idx] = 0
 
         # 找到目标序列中属于 Padding Token 的位置
-        mask = torch.nonzero(target.data == self.padding_idx)
+        mask = torch.nonzero(target == self.padding_idx)
 
         # 如果存在 Padding Token
-        if mask.dim() > 0:
+        if mask.numel() > 0:
             # 将对应位置的整行目标概率分布置为 0
-            true_dist.index_fill_(0, mask.squeeze(), 0.0)
+            true_dist.index_fill_(0, mask.squeeze(1), 0.0)
          # 保存平滑后的目标概率分布
         self.true_dist = true_dist
 
@@ -1222,9 +1250,9 @@ class SimpleLossCompute:
             / norm
         )
         
-        # sloss.data * norm：未归一化的 Loss，用于统计
+        # sloss.detach() * norm：未归一化的 Loss，用于统计
         # sloss：归一化后的 Loss，用于反向传播
-        return sloss.data * norm, sloss
+        return sloss.detach() * norm, sloss
 ```
 
 ## Mask
@@ -1462,12 +1490,11 @@ def run_epoch(
                 out, batch.tgt_y, batch.ntokens
             )
 
-            # 梯度累积时取消注释：loss_node = loss_node / accum_iter
-
             batch_tokens = batch.ntokens.item()
             batch_loss = loss.item()
        
         if is_train:
+            loss_node = loss_node / accum_iter
             # 反向传播，计算梯度
             loss_node.backward()
 
@@ -1696,6 +1723,22 @@ from training.trainer import TrainState, run_epoch
 
 from models.transformer import make_model
 
+
+def get_device(gpu=0):
+    if torch.cuda.is_available():
+        return torch.device(f"cuda:{gpu}")
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
+def empty_cache(device):
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    elif device.type == "mps":
+        torch.mps.empty_cache()
+
+
 def train_worker(
     gpu,
     ngpus_per_node,
@@ -1706,13 +1749,14 @@ def train_worker(
     config,
     is_distributed=False,
 ):
-    print(f"Train worker process using GPU: {gpu} for training", flush=True)
-    torch.cuda.set_device(gpu)
+    device = get_device(gpu)
+    print(f"Train worker process using device: {device} for training", flush=True)
+    if device.type == "cuda":
+        torch.cuda.set_device(gpu)
 
     pad_idx = vocab_tgt["<blank>"]
     d_model = 512
-    model = make_model(len(vocab_src), len(vocab_tgt), N=6)
-    model.cuda(gpu)
+    model = make_model(len(vocab_src), len(vocab_tgt), N=6).to(device)
     module = model
     is_main_process = True
     
@@ -1726,11 +1770,10 @@ def train_worker(
 
     criterion = LabelSmoothing(
         size=len(vocab_tgt), padding_idx=pad_idx, smoothing=0.1
-    )
-    criterion.cuda(gpu)
+    ).to(device)
 
     train_dataloader, valid_dataloader = create_dataloaders(
-        gpu,
+        device,
         vocab_src,
         vocab_tgt,
         spacy_de,
@@ -1757,7 +1800,7 @@ def train_worker(
             valid_dataloader.sampler.set_epoch(epoch)
 
         model.train()
-        print(f"[GPU{gpu}] Epoch {epoch} Training ====", flush=True)
+        print(f"[{device}] Epoch {epoch} Training ====", flush=True)
         _, train_state = run_epoch(
             (Batch(b[0], b[1], pad_idx) for b in train_dataloader),
             model,
@@ -1772,9 +1815,9 @@ def train_worker(
         if is_main_process:
             file_path = "%s%.2d.pt" % (config["file_prefix"], epoch)
             torch.save(module.state_dict(), file_path)
-        torch.cuda.empty_cache()
+        empty_cache(device)
 
-        print(f"[GPU{gpu}] Epoch {epoch} Validation ====", flush=True)
+        print(f"[{device}] Epoch {epoch} Validation ====", flush=True)
         model.eval()
         valid_loss, _ = run_epoch(
             (Batch(b[0], b[1], pad_idx) for b in valid_dataloader),
@@ -1786,7 +1829,7 @@ def train_worker(
         )
 
         print(valid_loss)
-        torch.cuda.empty_cache()
+        empty_cache(device)
 
     if is_main_process:
         file_path = "%sfinal.pt" % config["file_prefix"]
@@ -1795,7 +1838,10 @@ def train_worker(
     if is_distributed:
         dist.destroy_process_group()
 
+
 def train_distributed_model(vocab_src, vocab_tgt, spacy_de, spacy_en, config):
+    if not torch.cuda.is_available():
+        raise RuntimeError("Distributed training with NCCL requires CUDA GPUs.")
     ngpus = torch.cuda.device_count()
     os.environ["MASTER_ADDR"] = "localhost"
     os.environ["MASTER_PORT"] = "12356"

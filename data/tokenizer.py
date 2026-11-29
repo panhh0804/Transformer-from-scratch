@@ -2,9 +2,8 @@ import subprocess
 import spacy
 import sys
 import torch
-import torchtext.datasets as datasets
-
-from torchtext.vocab import build_vocab_from_iterator
+from collections import Counter
+from datasets import load_dataset
 from os.path import exists
 
 """
@@ -20,6 +19,52 @@ from os.path import exists
     load_vocab()
         保存词表 / 加载已有词表
 """
+
+
+class Vocab:
+    def __init__(self, tokens, default_index=0):
+        self.itos = list(tokens)
+        self.stoi = {tok: i for i, tok in enumerate(self.itos)}
+        self.default_index = default_index
+
+    def __len__(self):
+        return len(self.itos)
+
+    def __getitem__(self, token):
+        return self.stoi.get(token, self.default_index)
+
+    def __call__(self, tokens):
+        return [self[tok] for tok in tokens]
+
+    def set_default_index(self, index):
+        self.default_index = index
+
+    def get_stoi(self):
+        return self.stoi
+
+    def get_itos(self):
+        return self.itos
+
+
+def build_vocab_from_iterator(iterator, min_freq=1, specials=None):
+    counter = Counter()
+    for tokens in iterator:
+        counter.update(tokens)
+    vocab_tokens = list(specials or [])
+    special_set = set(vocab_tokens)
+    for tok, freq in counter.items():
+        if freq >= min_freq and tok not in special_set:
+            vocab_tokens.append(tok)
+    return Vocab(vocab_tokens)
+
+
+def load_multi30k():
+    # 使用 HuggingFace datasets 加载 Multi30k 英德翻译数据集
+    dataset = load_dataset("bentrevett/multi30k")
+    train = [(row["de"], row["en"]) for row in dataset["train"]]
+    val = [(row["de"], row["en"]) for row in dataset["validation"]]
+    test = [(row["de"], row["en"]) for row in dataset["test"]]
+    return train, val, test
 
 def load_tokenizers():
     # 加载英语和德语的 spaCy 分词器
@@ -70,13 +115,12 @@ def build_vocabulary(spacy_de, spacy_en):
         return tokenize(text, spacy_en)
 
 
-    print("Building German Vocabulary ...")
+    # 加载 Multi30k 训练集（仅使用训练集统计词频，避免验证集与测试集词表泄漏）
+    train, _, _ = load_multi30k()
 
-    # 加载 Multi30k 英德翻译数据集
-    # train：训练集，val：验证集，test：测试集
-    train, val, test = datasets.Multi30k(language_pair=("de", "en"))
+    print("Building German Vocabulary ...")
     vocab_src = build_vocab_from_iterator(
-        yield_tokens(train + val + test, tokenize_de, index=0),
+        yield_tokens(train, tokenize_de, index=0),
 
         # 普通 Token 至少出现 2 次才加入词表
         min_freq=2,
@@ -84,9 +128,8 @@ def build_vocabulary(spacy_de, spacy_en):
     )
 
     print("Building English Vocabulary ...")
-    train, val, test = datasets.Multi30k(language_pair=("de", "en"))
     vocab_tgt = build_vocab_from_iterator(
-        yield_tokens(train + val + test, tokenize_en, index=1),
+        yield_tokens(train, tokenize_en, index=1),
         min_freq=2,
         specials=["<s>", "</s>", "<blank>", "<unk>"],
     )

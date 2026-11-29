@@ -1,11 +1,9 @@
 import torch
 from torch.nn.functional import pad
 from torch.utils.data import DataLoader
-from torchtext.data.functional import to_map_style_dataset
 from torch.utils.data.distributed import DistributedSampler
-import torchtext.datasets as datasets
 
-from .tokenizer import tokenize
+from .tokenizer import tokenize, load_multi30k
 
 def collate_batch(
         batch,  # 一个 Batch 的原始数据，每条数据包含 (src_text, tgt_text)
@@ -138,30 +136,14 @@ def create_dataloaders(
             pad_id = vocab_src.get_stoi()["<blank>"],
         )
 
-    # 加载 Multi30k 英德翻译数据集
-    # 分别获取训练集、验证集和测试集
-
-    train_iter, valid_iter, test_iter = datasets.Multi30k(
-        language_pair = ("de", "en")
-    )
-
-
-    # 将训练集转换为 Map-style Dataset
-    # 支持通过索引访问数据，并获取数据集长度
-
-    train_iter_map = to_map_style_dataset(
-        train_iter
-    )
+    # 加载 Multi30k 英德翻译数据集（返回列表形式的 Map-style 数据集）
+    train_iter_map, valid_iter_map, _ = load_multi30k()
 
     # 根据是否使用分布式训练，创建训练集采样器
     # DistributedSampler：将数据集分配给不同的训练进程
     # 如果不使用分布式训练，则 sampler = None
     train_sampler = (
         DistributedSampler(train_iter_map) if is_distributed else None
-    )
-
-    valid_iter_map = to_map_style_dataset(
-        valid_iter
     )
 
     valid_sampler = (

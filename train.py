@@ -17,6 +17,22 @@ from training.trainer import TrainState, run_epoch
 
 from models.transformer import make_model
 
+
+def get_device(gpu=0):
+    if torch.cuda.is_available():
+        return torch.device(f"cuda:{gpu}")
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
+def empty_cache(device):
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    elif device.type == "mps":
+        torch.mps.empty_cache()
+
+
 def train_worker(
     gpu,
     ngpus_per_node,
@@ -27,13 +43,14 @@ def train_worker(
     config,
     is_distributed=False,
 ):
-    print(f"Train worker process using GPU: {gpu} for training", flush=True)
-    torch.cuda.set_device(gpu)
+    device = get_device(gpu)
+    print(f"Train worker process using device: {device} for training", flush=True)
+    if device.type == "cuda":
+        torch.cuda.set_device(gpu)
 
     pad_idx = vocab_tgt["<blank>"]
     d_model = 512
-    model = make_model(len(vocab_src), len(vocab_tgt), N=6)
-    model.cuda(gpu)
+    model = make_model(len(vocab_src), len(vocab_tgt), N=6).to(device)
     module = model
     is_main_process = True
     
@@ -47,11 +64,10 @@ def train_worker(
 
     criterion = LabelSmoothing(
         size=len(vocab_tgt), padding_idx=pad_idx, smoothing=0.1
-    )
-    criterion.cuda(gpu)
+    ).to(device)
 
     train_dataloader, valid_dataloader = create_dataloaders(
-        gpu,
+        device,
         vocab_src,
         vocab_tgt,
         spacy_de,
@@ -78,7 +94,7 @@ def train_worker(
             valid_dataloader.sampler.set_epoch(epoch)
 
         model.train()
-        print(f"[GPU{gpu}] Epoch {epoch} Training ====", flush=True)
+        print(f"[{device}] Epoch {epoch} Training ====", flush=True)
         _, train_state = run_epoch(
             (Batch(b[0], b[1], pad_idx) for b in train_dataloader),
             model,
@@ -93,9 +109,9 @@ def train_worker(
         if is_main_process:
             file_path = "%s%.2d.pt" % (config["file_prefix"], epoch)
             torch.save(module.state_dict(), file_path)
-        torch.cuda.empty_cache()
+        empty_cache(device)
 
-        print(f"[GPU{gpu}] Epoch {epoch} Validation ====", flush=True)
+        print(f"[{device}] Epoch {epoch} Validation ====", flush=True)
         model.eval()
         valid_loss, _ = run_epoch(
             (Batch(b[0], b[1], pad_idx) for b in valid_dataloader),
@@ -107,7 +123,7 @@ def train_worker(
         )
 
         print(valid_loss)
-        torch.cuda.empty_cache()
+        empty_cache(device)
 
     if is_main_process:
         file_path = "%sfinal.pt" % config["file_prefix"]
@@ -116,7 +132,10 @@ def train_worker(
     if is_distributed:
         dist.destroy_process_group()
 
+
 def train_distributed_model(vocab_src, vocab_tgt, spacy_de, spacy_en, config):
+    if not torch.cuda.is_available():
+        raise RuntimeError("Distributed training with NCCL requires CUDA GPUs.")
     ngpus = torch.cuda.device_count()
     os.environ["MASTER_ADDR"] = "localhost"
     os.environ["MASTER_PORT"] = "12356"

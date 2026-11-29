@@ -4,7 +4,7 @@ from training.mask import Batch
 from data.dataloader import create_dataloaders
 from data.tokenizer import load_tokenizers, load_vocab
 from inference.decoding import greedy_decode
-from model import make_model
+from models import make_model
 
 
 def check_outputs(

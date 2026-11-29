@@ -2,10 +2,11 @@ import torch
 from training.mask import Batch
 
 # 生成用于 Copy Task 的随机数据
-def data_gen(V, batch_size, nbatches):
+def data_gen(V, batch_size, nbatches, device="cpu"):
     # V：词表大小
     # batch_size：每个 Batch 包含的序列数量
     # nbatches：总共生成多少个 Batch
+    # device：数据所在设备（支持 cpu / mps / cuda）
 
     # 循环生成 nbatches 个 Batch
     for i in range(nbatches):
@@ -15,7 +16,7 @@ def data_gen(V, batch_size, nbatches):
         # data.shape = [batch_size, 10]
         # 每条序列长度为 10
 
-        data = torch.randint(1, V, size=(batch_size, 10))
+        data = torch.randint(1, V, size=(batch_size, 10), device=device)
 
         # 将每条序列的第一个 Token 设置为 1
         # 1 作为起始 Token
