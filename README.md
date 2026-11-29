@@ -40,10 +40,14 @@ python -m spacy download en_core_web_sm
 ### 3. 运行整个项目
 
 1. **启动训练与词表构建**  
-   在项目根目录下直接运行主入口脚本：
+   在项目根目录下直接运行主入口脚本（默认关闭 `wandb`，如需将损失与学习率曲线实时同步至 Weights & Biases 面板，先执行一次 `wandb login`，再附加 `--use-wandb` 参数即可）：
 
    ```bash
+   # 默认本地训练（不启用 wandb）
    python train.py
+   
+   # 开启 Weights & Biases 动态监控（可选指定项目名与实验名）
+   python train.py --use-wandb --wandb-project transformer-from-scratch --wandb-run-name multi30k-exp1
    ```
 
    执行流程如下：
@@ -55,14 +59,15 @@ python -m spacy download en_core_web_sm
    当根目录下已生成 `vocab.pt` 与 `multi30k_model_final.pt` 后，再次运行 `python train.py` 会直接加载已保存的模型权重并切换至评估模式（`model.eval()`）；也可在 Python 环境中调用 `inference/decoding.py` 中的 `greedy_decode` 对输入序列执行贪心自回归解码生成译文。
 
 3. **运行机制可视化与合成复制任务（无需下载数据集）**  
-   项目参考 *The Annotated Transformer* 提供了独立的机制可视化脚本与合成复制任务（Copy Task）验证脚本，生成的图像默认保存至 `outputs/visualizations/` 目录：
+   项目参考 *The Annotated Transformer* 提供了独立的机制可视化脚本与合成复制任务（Copy Task）验证脚本，生成的图像默认保存至 `outputs/visualizations/` 目录（复制任务同样支持附加 `--use-wandb` 将训练过程与注意力热力图同步至 W&B）：
 
    ```bash
    # 一键生成掩码、位置编码、学习率调度、标签平滑及 Copy Task 注意力热力图
    python run_visualizations.py
-
-   # 单独运行合成复制任务（训练 + 贪心解码评测 + 导出损失曲线与三类多头注意力图）
+   
+   # 单独运行合成复制任务（附加 --use-wandb 可将动态训练指标与注意力图上传至 W&B）
    python run_copy_task.py
+   python run_copy_task.py --use-wandb
    ```
 
 ## Attention
@@ -85,7 +90,7 @@ def attention(query, key, value, mask = None, dropout = None):
     if mask is not None:
         scores = scores.masked_fill(mask == 0, float("-inf"))
         
-    p_attn = torch.softmax(scores, dim = -1)
+    p_attn = scores.softmax(dim = -1)
     
     if dropout is not None:
         p_attn = dropout(p_attn)
@@ -104,7 +109,7 @@ def attention(query, key, value, mask = None, dropout = None):
 # 继承 nn.Module
 class MultiHeadedAttention(nn.Module):
     # 输入是 head 数量， 输入/输出维度，dropout参数
-    def __init__(self, h, d_model, dropout):
+    def __init__(self, h, d_model, dropout = 0.1):
         # 继承超类的初始化
         super(MultiHeadedAttention, self).__init__()
         # 拆分不同的head
@@ -145,7 +150,7 @@ class MultiHeadedAttention(nn.Module):
         # concat
         x = (
             # h 换到后面去和 d_k 在一起合并
-            x.transpose(1,2)
+            x.transpose(1, 2)
             .contiguous()
             .view(nbatches, -1, self.h * self.d_k)
         )
@@ -227,7 +232,7 @@ class PositionalEncoding(nn.Module):
         
         assert d_model % 2 == 0
      
-        self.dropout = nn.Dropout(p = dropout)
+        self.dropout = nn.Dropout(p=dropout)
         
         # 初始化 pe 矩阵
         pe = torch.zeros(max_len, d_model)
@@ -238,7 +243,7 @@ class PositionalEncoding(nn.Module):
         # 批量计算缩放项，先取对数，再取指数
         # exp(-log(10000^(2i/d_model))) = exp(-2i/d_model * log(10000))
         div_term = torch.exp(
-            torch.arange(0, d_model, 2) * (-math.log(10000.0) / d_model)
+            torch.arange(0, d_model, 2) * -(math.log(10000.0) / d_model)
         )
         
         pe[:, 0::2] = torch.sin(position * div_term)
@@ -248,7 +253,8 @@ class PositionalEncoding(nn.Module):
         
         self.register_buffer("pe", pe)
     def forward(self, x):
-        return self.dropout(x + self.pe[:,:x.size(1)])       
+        x = x + self.pe[:, :x.size(1)].requires_grad_(False)
+        return self.dropout(x)
 ```
 
 ### Notes
@@ -644,7 +650,7 @@ def load_tokenizers():
         spacy_en = spacy.load("en_core_web_sm")
     except OSError:
         subprocess.run(
-                    [sys.executable, "-m", "spacy", "download", "en_core_news_sm"],
+                    [sys.executable, "-m", "spacy", "download", "en_core_web_sm"],
                     check=True
         )
         spacy_en = spacy.load("en_core_web_sm")
@@ -1463,6 +1469,7 @@ def run_epoch(
         mode = "train",
         accum_iter = 1,
         train_state = None,
+        wandb_run = None,
 ):
     
     # 如果没有传入训练状态，则创建一个新的 TrainState
@@ -1540,6 +1547,18 @@ def run_epoch(
                 n_accum += 1
                 train_state.accum_step += 1
 
+                # 若启用了 Weights & Biases，按参数更新步实时记录训练指标
+                if wandb_run is not None:
+                    wandb_run.log(
+                        {
+                            "train/step_loss": batch_loss / batch_tokens,
+                            "train/lr": optimizer.param_groups[0]["lr"],
+                            "train/samples": train_state.samples,
+                            "train/tokens": train_state.tokens,
+                        },
+                        step=train_state.accum_step,
+                    )
+
         # 累计 Loss 和 Token 数量
         total_loss += batch_loss
         total_tokens += batch_tokens
@@ -1615,7 +1634,7 @@ from training.mask import Batch
 from data.dataloader import create_dataloaders
 from data.tokenizer import load_tokenizers, load_vocab
 from inference.decoding import greedy_decode
-from model import make_model
+from models import make_model
 
 def check_outputs(
     valid_dataloader,
@@ -1727,6 +1746,7 @@ def run_model_example(n_examples=5):
 # **训练入口**
 
 ```Python
+import argparse
 import os
 import torch
 import torch.distributed as dist
@@ -1762,6 +1782,21 @@ def empty_cache(device):
         torch.mps.empty_cache()
 
 
+def init_wandb(config):
+    try:
+        import wandb
+    except ImportError as exc:
+        raise ImportError(
+            "wandb 未安装，请先运行 'pip install wandb' 并执行 'wandb login'。"
+        ) from exc
+
+    return wandb.init(
+        project=config.get("wandb_project", "transformer-from-scratch"),
+        name=config.get("wandb_run_name"),
+        config=config,
+    )
+
+
 def train_worker(
     gpu,
     ngpus_per_node,
@@ -1782,7 +1817,7 @@ def train_worker(
     model = make_model(len(vocab_src), len(vocab_tgt), N=6).to(device)
     module = model
     is_main_process = True
-    
+
     if is_distributed:
         dist.init_process_group(
             "nccl", init_method="env://", rank=gpu, world_size=ngpus_per_node
@@ -1790,6 +1825,10 @@ def train_worker(
         model = DDP(model, device_ids=[gpu])
         module = model.module
         is_main_process = gpu == 0
+
+    wandb_run = None
+    if config.get("use_wandb", False) and is_main_process:
+        wandb_run = init_wandb(config)
 
     criterion = LabelSmoothing(
         size=len(vocab_tgt), padding_idx=pad_idx, smoothing=0.1
@@ -1824,7 +1863,7 @@ def train_worker(
 
         model.train()
         print(f"[{device}] Epoch {epoch} Training ====", flush=True)
-        _, train_state = run_epoch(
+        train_loss, train_state = run_epoch(
             (Batch(b[0], b[1], pad_idx) for b in train_dataloader),
             model,
             SimpleLossCompute(module.generator, criterion),
@@ -1833,6 +1872,7 @@ def train_worker(
             mode="train+log",
             accum_iter=config["accum_iter"],
             train_state=train_state,
+            wandb_run=wandb_run,
         )
 
         if is_main_process:
@@ -1852,12 +1892,23 @@ def train_worker(
         )
 
         print(valid_loss)
+        if wandb_run is not None:
+            wandb_run.log(
+                {
+                    "epoch": epoch + 1,
+                    "train/epoch_loss": float(train_loss),
+                    "val/epoch_loss": float(valid_loss),
+                },
+                step=train_state.accum_step,
+            )
         empty_cache(device)
 
     if is_main_process:
         file_path = "%sfinal.pt" % config["file_prefix"]
         torch.save(module.state_dict(), file_path)
-        # 销毁分布式进程组
+    if wandb_run is not None:
+        wandb_run.finish()
+    # 销毁分布式进程组
     if is_distributed:
         dist.destroy_process_group()
 
@@ -1876,6 +1927,7 @@ def train_distributed_model(vocab_src, vocab_tgt, spacy_de, spacy_en, config):
         args=(ngpus, vocab_src, vocab_tgt, spacy_de, spacy_en, config, True),
     )
 
+
 def train_model(vocab_src, vocab_tgt, spacy_de, spacy_en, config):
     if config["distributed"]:
         train_distributed_model(
@@ -1886,18 +1938,27 @@ def train_model(vocab_src, vocab_tgt, spacy_de, spacy_en, config):
             0, 1, vocab_src, vocab_tgt, spacy_de, spacy_en, config, False
         )
 
-def load_trained_model():
 
+def load_trained_model(
+    use_wandb=False,
+    wandb_project="transformer-from-scratch",
+    wandb_run_name=None,
+    num_epochs=8,
+    batch_size=32,
+):
     # 训练配置
     config = {
-        "batch_size": 32,
+        "batch_size": batch_size,
         "distributed": False,
-        "num_epochs": 8,
+        "num_epochs": num_epochs,
         "accum_iter": 1,
         "base_lr": 1.0,
         "max_padding": 72,
         "warmup": 3000,
         "file_prefix": "multi30k_model_",
+        "use_wandb": use_wandb,
+        "wandb_project": wandb_project,
+        "wandb_run_name": wandb_run_name,
     }
 
     # 模型权重文件路径
@@ -1926,8 +1987,40 @@ def load_trained_model():
 
     return model
 
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Train or load the Multi30k Transformer model.")
+    parser.add_argument(
+        "--use-wandb",
+        action="store_true",
+        help="Enable Weights & Biases live training tracking (default: disabled)",
+    )
+    parser.add_argument(
+        "--wandb-project",
+        type=str,
+        default="transformer-from-scratch",
+        help="Weights & Biases project name (default: transformer-from-scratch)",
+    )
+    parser.add_argument(
+        "--wandb-run-name",
+        type=str,
+        default=None,
+        help="Optional Weights & Biases run display name",
+    )
+    parser.add_argument("--epochs", type=int, default=8, help="Number of training epochs (default: 8)")
+    parser.add_argument("--batch-size", type=int, default=32, help="Training batch size (default: 32)")
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
-    model = load_trained_model()
+    args = parse_args()
+    model = load_trained_model(
+        use_wandb=args.use_wandb,
+        wandb_project=args.wandb_project,
+        wandb_run_name=args.wandb_run_name,
+        num_epochs=args.epochs,
+        batch_size=args.batch_size,
+    )
 ```
 
 # 可视化模块

@@ -1,3 +1,4 @@
+import argparse
 import os
 import torch
 import torch.distributed as dist
@@ -33,6 +34,21 @@ def empty_cache(device):
         torch.mps.empty_cache()
 
 
+def init_wandb(config):
+    try:
+        import wandb
+    except ImportError as exc:
+        raise ImportError(
+            "wandb 未安装，请先运行 'pip install wandb' 并执行 'wandb login'。"
+        ) from exc
+
+    return wandb.init(
+        project=config.get("wandb_project", "transformer-from-scratch"),
+        name=config.get("wandb_run_name"),
+        config=config,
+    )
+
+
 def train_worker(
     gpu,
     ngpus_per_node,
@@ -53,7 +69,7 @@ def train_worker(
     model = make_model(len(vocab_src), len(vocab_tgt), N=6).to(device)
     module = model
     is_main_process = True
-    
+
     if is_distributed:
         dist.init_process_group(
             "nccl", init_method="env://", rank=gpu, world_size=ngpus_per_node
@@ -61,6 +77,10 @@ def train_worker(
         model = DDP(model, device_ids=[gpu])
         module = model.module
         is_main_process = gpu == 0
+
+    wandb_run = None
+    if config.get("use_wandb", False) and is_main_process:
+        wandb_run = init_wandb(config)
 
     criterion = LabelSmoothing(
         size=len(vocab_tgt), padding_idx=pad_idx, smoothing=0.1
@@ -95,7 +115,7 @@ def train_worker(
 
         model.train()
         print(f"[{device}] Epoch {epoch} Training ====", flush=True)
-        _, train_state = run_epoch(
+        train_loss, train_state = run_epoch(
             (Batch(b[0], b[1], pad_idx) for b in train_dataloader),
             model,
             SimpleLossCompute(module.generator, criterion),
@@ -104,6 +124,7 @@ def train_worker(
             mode="train+log",
             accum_iter=config["accum_iter"],
             train_state=train_state,
+            wandb_run=wandb_run,
         )
 
         if is_main_process:
@@ -123,12 +144,23 @@ def train_worker(
         )
 
         print(valid_loss)
+        if wandb_run is not None:
+            wandb_run.log(
+                {
+                    "epoch": epoch + 1,
+                    "train/epoch_loss": float(train_loss),
+                    "val/epoch_loss": float(valid_loss),
+                },
+                step=train_state.accum_step,
+            )
         empty_cache(device)
 
     if is_main_process:
         file_path = "%sfinal.pt" % config["file_prefix"]
         torch.save(module.state_dict(), file_path)
-        # 销毁分布式进程组
+    if wandb_run is not None:
+        wandb_run.finish()
+    # 销毁分布式进程组
     if is_distributed:
         dist.destroy_process_group()
 
@@ -159,18 +191,26 @@ def train_model(vocab_src, vocab_tgt, spacy_de, spacy_en, config):
         )
 
 
-def load_trained_model():
-
+def load_trained_model(
+    use_wandb=False,
+    wandb_project="transformer-from-scratch",
+    wandb_run_name=None,
+    num_epochs=8,
+    batch_size=32,
+):
     # 训练配置
     config = {
-        "batch_size": 32,
+        "batch_size": batch_size,
         "distributed": False,
-        "num_epochs": 8,
+        "num_epochs": num_epochs,
         "accum_iter": 1,
         "base_lr": 1.0,
         "max_padding": 72,
         "warmup": 3000,
         "file_prefix": "multi30k_model_",
+        "use_wandb": use_wandb,
+        "wandb_project": wandb_project,
+        "wandb_run_name": wandb_run_name,
     }
 
     # 模型权重文件路径
@@ -200,5 +240,36 @@ def load_trained_model():
     return model
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Train or load the Multi30k Transformer model.")
+    parser.add_argument(
+        "--use-wandb",
+        action="store_true",
+        help="Enable Weights & Biases live training tracking (default: disabled)",
+    )
+    parser.add_argument(
+        "--wandb-project",
+        type=str,
+        default="transformer-from-scratch",
+        help="Weights & Biases project name (default: transformer-from-scratch)",
+    )
+    parser.add_argument(
+        "--wandb-run-name",
+        type=str,
+        default=None,
+        help="Optional Weights & Biases run display name",
+    )
+    parser.add_argument("--epochs", type=int, default=8, help="Number of training epochs (default: 8)")
+    parser.add_argument("--batch-size", type=int, default=32, help="Training batch size (default: 32)")
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
-    model = load_trained_model()
+    args = parse_args()
+    model = load_trained_model(
+        use_wandb=args.use_wandb,
+        wandb_project=args.wandb_project,
+        wandb_run_name=args.wandb_run_name,
+        num_epochs=args.epochs,
+        batch_size=args.batch_size,
+    )

@@ -18,6 +18,7 @@ def run_epoch(
         mode = "train",
         accum_iter = 1,
         train_state = None,
+        wandb_run = None,
 ):
     
     # 如果没有传入训练状态，则创建一个新的 TrainState
@@ -56,15 +57,15 @@ def run_epoch(
         with torch.set_grad_enabled(is_train):
 
             # Transformer 前向传播
-                        # Encoder 输入：src、src_mask
-                        # Decoder 输入：tgt、tgt_mask
+            # Encoder 输入：src、src_mask
+            # Decoder 输入：tgt、tgt_mask
             out = model.forward(
                 batch.src, batch.tgt, batch.src_mask, batch.tgt_mask
             )
 
             # 计算 Loss
-                        # loss：未归一化的 Loss，用于统计
-                        # loss_node：归一化后的 Loss，用于反向传播
+            # loss：未归一化的 Loss，用于统计
+            # loss_node：归一化后的 Loss，用于反向传播
             loss, loss_node = loss_compute(
                 out, batch.tgt_y, batch.ntokens
             )
@@ -95,6 +96,18 @@ def run_epoch(
                 # 更新参数更新次数
                 n_accum += 1
                 train_state.accum_step += 1
+
+                # 若启用了 Weights & Biases，按参数更新步实时记录训练指标
+                if wandb_run is not None:
+                    wandb_run.log(
+                        {
+                            "train/step_loss": batch_loss / batch_tokens,
+                            "train/lr": optimizer.param_groups[0]["lr"],
+                            "train/samples": train_state.samples,
+                            "train/tokens": train_state.tokens,
+                        },
+                        step=train_state.accum_step,
+                    )
 
         # 累计 Loss 和 Token 数量
         total_loss += batch_loss

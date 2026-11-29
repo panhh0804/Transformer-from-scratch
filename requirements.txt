@@ -8,3 +8,4 @@ spacy>=3.7,<4.0
 # Numerical computing & Visualization
 numpy
 matplotlib>=3.7.0
+wandb>=0.16.0

@@ -81,7 +81,7 @@ def load_tokenizers():
         spacy_en = spacy.load("en_core_web_sm")
     except OSError:
         subprocess.run(
-                    [sys.executable, "-m", "spacy", "download", "en_core_news_sm"],
+                    [sys.executable, "-m", "spacy", "download", "en_core_web_sm"],
                     check=True
         )
         spacy_en = spacy.load("en_core_web_sm")

@@ -9,7 +9,7 @@ from models.transformer import make_model
 from training.loss import LabelSmoothing, SimpleLossCompute
 from training.mask import Batch
 from training.optimizer import rate
-from training.trainer import run_epoch
+from training.trainer import TrainState, run_epoch
 from visualization.attention_viz import (
     plot_training_curve,
     record_attention_forward,
@@ -27,6 +27,21 @@ def select_device():
     return torch.device("cpu")
 
 
+def init_wandb(config):
+    try:
+        import wandb
+    except ImportError as exc:
+        raise ImportError(
+            "wandb 未安装，请先运行 'pip install wandb' 并执行 'wandb login'。"
+        ) from exc
+
+    return wandb.init(
+        project=config.get("wandb_project", "transformer-copy-task"),
+        name=config.get("wandb_run_name"),
+        config=config,
+    )
+
+
 def train_and_evaluate_copy_task(
     vocab_size=11,
     num_layers=2,
@@ -40,14 +55,39 @@ def train_and_evaluate_copy_task(
     seed=42,
     output_dir="outputs/visualizations",
     save_plots=True,
+    use_wandb=False,
+    wandb_project="transformer-copy-task",
+    wandb_run_name=None,
 ):
     """
     训练并评估 The Annotated Transformer 中的合成复制任务（Copy Task），
-    验证自回归贪心解码精度，并导出损失曲线与三类多头注意力热力图。
+    验证自回归贪心解码精度，支持可选的 Weights & Biases 动态日志记录，
+    并导出损失曲线与三类多头注意力热力图。
     """
     torch.manual_seed(seed)
     device = select_device()
     print(f"[Copy Task] Using device: {device}")
+
+    wandb_run = None
+    if use_wandb:
+        wandb_run = init_wandb(
+            {
+                "task": "copy_task",
+                "vocab_size": vocab_size,
+                "num_layers": num_layers,
+                "d_model": d_model,
+                "d_ff": d_ff,
+                "num_heads": num_heads,
+                "batch_size": batch_size,
+                "nbatches": nbatches,
+                "num_epochs": num_epochs,
+                "warmup": warmup,
+                "seed": seed,
+                "device": str(device),
+                "wandb_project": wandb_project,
+                "wandb_run_name": wandb_run_name,
+            }
+        )
 
     criterion = LabelSmoothing(size=vocab_size, padding_idx=0, smoothing=0.0).to(device)
     model = make_model(
@@ -70,16 +110,19 @@ def train_and_evaluate_copy_task(
 
     train_losses = []
     valid_losses = []
+    train_state = TrainState()
 
     for epoch in range(num_epochs):
         model.train()
-        train_loss, _ = run_epoch(
+        train_loss, train_state = run_epoch(
             data_gen(vocab_size, batch_size, nbatches, device=device),
             model,
             SimpleLossCompute(model.generator, criterion),
             optimizer,
             lr_scheduler,
             mode="train",
+            train_state=train_state,
+            wandb_run=wandb_run,
         )
 
         model.eval()
@@ -97,6 +140,15 @@ def train_and_evaluate_copy_task(
             f"[Epoch {epoch + 1:02d}/{num_epochs:02d}] "
             f"Train Loss: {float(train_loss):.4f} | Valid Loss: {float(valid_loss):.4f}"
         )
+        if wandb_run is not None:
+            wandb_run.log(
+                {
+                    "epoch": epoch + 1,
+                    "train/epoch_loss": float(train_loss),
+                    "val/epoch_loss": float(valid_loss),
+                },
+                step=train_state.accum_step,
+            )
 
     # 在多组确定性序列上验证自回归贪心解码（Greedy Decoding）
     model.eval()
@@ -174,6 +226,24 @@ def train_and_evaluate_copy_task(
         for path in saved_files:
             print(f"  - {path}")
 
+        if wandb_run is not None:
+            import wandb
+
+            wandb_run.log(
+                {
+                    "eval/token_copy_accuracy": acc,
+                    "viz/encoder_self_attn": wandb.Image(enc_path),
+                    "viz/decoder_self_attn": wandb.Image(dec_self_path),
+                    "viz/cross_attn": wandb.Image(cross_path),
+                },
+                step=train_state.accum_step,
+            )
+    elif wandb_run is not None:
+        wandb_run.log({"eval/token_copy_accuracy": acc}, step=train_state.accum_step)
+
+    if wandb_run is not None:
+        wandb_run.finish()
+
     return model, saved_files
 
 
@@ -195,6 +265,23 @@ def parse_args():
         help="Directory to save loss and attention plots",
     )
     parser.add_argument("--no-viz", action="store_true", help="Skip saving visualization figures")
+    parser.add_argument(
+        "--use-wandb",
+        action="store_true",
+        help="Enable Weights & Biases live training tracking (default: disabled)",
+    )
+    parser.add_argument(
+        "--wandb-project",
+        type=str,
+        default="transformer-copy-task",
+        help="Weights & Biases project name (default: transformer-copy-task)",
+    )
+    parser.add_argument(
+        "--wandb-run-name",
+        type=str,
+        default=None,
+        help="Optional Weights & Biases run display name",
+    )
     return parser.parse_args()
 
 
@@ -211,4 +298,7 @@ if __name__ == "__main__":
         seed=args.seed,
         output_dir=args.output_dir,
         save_plots=not args.no_viz,
+        use_wandb=args.use_wandb,
+        wandb_project=args.wandb_project,
+        wandb_run_name=args.wandb_run_name,
     )
