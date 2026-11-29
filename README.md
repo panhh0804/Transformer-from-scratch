@@ -54,6 +54,17 @@ python -m spacy download en_core_web_sm
 2. **加载训练权重与推理验证**  
    当根目录下已生成 `vocab.pt` 与 `multi30k_model_final.pt` 后，再次运行 `python train.py` 会直接加载已保存的模型权重并切换至评估模式（`model.eval()`）；也可在 Python 环境中调用 `inference/decoding.py` 中的 `greedy_decode` 对输入序列执行贪心自回归解码生成译文。
 
+3. **运行机制可视化与合成复制任务（无需下载数据集）**  
+   项目参考 *The Annotated Transformer* 提供了独立的机制可视化脚本与合成复制任务（Copy Task）验证脚本，生成的图像默认保存至 `outputs/visualizations/` 目录：
+
+   ```bash
+   # 一键生成掩码、位置编码、学习率调度、标签平滑及 Copy Task 注意力热力图
+   python run_visualizations.py
+
+   # 单独运行合成复制任务（训练 + 贪心解码评测 + 导出损失曲线与三类多头注意力图）
+   python run_copy_task.py
+   ```
+
 ## Attention
 
 ### Scaled Dot Product Attention
@@ -1905,6 +1916,38 @@ def load_trained_model():
 
 if __name__ == "__main__":
     model = load_trained_model()
+```
+
+# 机制可视化与实验脚本
+
+参考 *The Annotated Transformer*，项目在 `visualization/` 包与根目录脚本中提供了核心机制可视化与注意力权重分析工具，用于直观观察 Transformer 内部各组件的数值规律与对齐行为。
+
+## 1. 核心机制可视化（`visualization/mechanism_plots.py`）
+
+- **因果掩码与联合掩码（`plot_subsequent_mask`）**：对比纯下三角因果掩码 `subsequent_mask` 与 `Batch.make_std_mask` 生成的联合掩码矩阵，展示解码器如何在并行训练中同时屏蔽未来位置与末尾 `<pad>` 位置。
+- **正弦位置编码（`plot_positional_encoding`）**：绘制不同特征维度随序列位置变化的正弦与余弦波形，以及完整的二维位置编码矩阵热力图，展示低维高频振荡到高维低频变化的几何波长分布。
+- **Noam 学习率调度（`plot_lr_schedule`）**：对比不同模型维度与预热步数配置下的学习率变化曲线，直观展示前 `warmup` 步的线性增长阶段与后续按步数逆平方根衰减的阶段。
+- **标签平滑正则化（`plot_label_smoothing`）**：展示 `LabelSmoothing` 生成的平滑目标概率分布矩阵（含 `<blank>` 类别置零与 Padding 行整行屏蔽），并绘制预测置信度持续升高时 KL 散度损失的回升曲线，说明标签平滑抑制模型过度自信的机制。
+
+## 2. 多头注意力可视化与复制任务（`visualization/attention_viz.py` & `run_copy_task.py`）
+
+`MultiHeadedAttention` 在前向传播时会将归一化后的注意力权重保存在 `self.attn` 属性中。`visualization/attention_viz.py` 在评估模式下提取指定层的注意力张量并绘制多头网格热力图：
+
+- **Encoder Self-Attention（`viz_encoder_self`）**：展示源序列各位置之间的上下文交互权重；
+- **Decoder Masked Self-Attention（`viz_decoder_self`）**：展示目标序列内部的下三角自回归依赖结构；
+- **Decoder-Encoder Cross-Attention（`viz_decoder_src`）**：展示解码器在每个预测步对源序列对应位置的对齐权重。在合成复制任务（`python run_copy_task.py`）训练收敛后，交叉注意力热力图会呈现出清晰的逐位对角线对齐结构。
+
+常用命令行参数示例：
+
+```bash
+# 生成全部机制图表与 Copy Task 注意力图
+python run_visualizations.py --mode all --output-dir outputs/visualizations
+
+# 仅生成单类机制图（可选：mask / pe / lr / ls / copy_attn / translation_attn）
+python run_visualizations.py --mode pe
+
+# 训练完 Multi30k 模型后，可视化真实德英翻译样本的多头注意力
+python run_visualizations.py --mode translation_attn --checkpoint multi30k_model_final.pt
 ```
 
 # 参考资料

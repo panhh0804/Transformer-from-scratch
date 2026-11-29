@@ -23,6 +23,7 @@ ENV/
 *.ckpt
 *.safetensors
 .data/
+outputs/
 runs/
 logs/
 *.log
