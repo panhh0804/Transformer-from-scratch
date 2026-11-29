@@ -18,9 +18,9 @@ nn\.Module：模型是带状态的计算树
 
 ### Scaled Dot Product Attention
 
-![截屏2026\-11\-18 19\.16\.16\.png](./pictures/截屏2026-11-18%2019.16.16.png)
+<img src="./pictures/scaled_dot_product_attention.png" alt="Scaled Dot-Product Attention" width="260">
 
-![截屏2026\-11\-18 19\.13\.16\.png](./pictures/截屏2026-11-18%2019.13.16.png)
+<img src="./pictures/attention_matrix_calculation.png" alt="Attention Matrix Calculation" width="460">
 
 
 
@@ -41,23 +41,9 @@ def attention(query, key, value, mask = None, dropout = None):
     output = torch.matmul(p_attn, value)
     return output, p_attn
 ```
-
-#### Notes
-
-|**你的写法**|**正确写法**|**原因**|
-|---|---|---|
-|transpose\(key, 2, 3\)|key\.transpose\(\-2, \-1\)|transpose 是 Tensor 的方法|
-|mask\_fill\(\.\.\.\)|scores\.masked\_fill\(\.\.\.\)|masked\_fill 是 Tensor 的方法，需要指定被修改的 Tensor|
-|dropout\(scores, dropout\)|dropout\(attn\)|Dropout 接收需要处理的 Tensor，且应该作用于 Softmax 后的注意力权重|
-|softmax\(scores, dim=\-1\)|torch\.softmax\(scores, dim=\-1\)|需要通过 torch 调用，或者使用 scores\.softmax\(\)|
-
-
-
-
-
 ### Multi\-Headed Attention
 
-![截屏2026\-11\-18 19\.15\.49\.png](./pictures/截屏2026-11-18%2019.15.49.png)
+<img src="./pictures/multi_head_attention.png" alt="Multi-Head Attention" width="320">
 
 ```Python
 # 继承 nn.Module
@@ -119,7 +105,9 @@ class MultiHeadedAttention(nn.Module):
 
 ## Position\-wise Feed\-Forward Networks
 
-$FFN(x) =(ReLU(xW_1 + b_1))W_2+b_2 =max(0, xW_1 + b_1)W_2 + b_2$
+$$
+\mathrm{FFN}(x) = \mathrm{ReLU}(xW_1 + b_1)W_2 + b_2 = \max(0, xW_1 + b_1)W_2 + b_2
+$$
 
 ```Python
 class PositionWiseFeedForward(nn.Module):
@@ -137,7 +125,7 @@ class PositionWiseFeedForward(nn.Module):
 
 [The Illustrated Word2Vec](https://jalammar.github.io/illustrated-word2vec/?utm_source=chatgpt.com)
 
-![embedding\.jpeg](./pictures/embedding.jpeg)
+<img src="./pictures/embedding_lookup.jpeg" alt="Embedding Lookup" width="540">
 
 ```Python
 class Embeddings(nn.Module):
@@ -161,9 +149,13 @@ class Embeddings(nn.Module):
 
 ## Positional Encoding
 
-$PE_{(pos,2i)} = sin(\frac{pos}{10000^{\frac{2i}{d_{model}}}})$
+$$
+\mathrm{PE}_{(pos, 2i)} = \sin\left(\frac{pos}{10000^{2i / d_{\text{model}}}}\right)
+$$
 
-$PE_{(pos,2i+1)} = cos(\frac{pos}{10000^{\frac{2i}{d_{model}}}})$
+$$
+\mathrm{PE}_{(pos, 2i+1)} = \cos\left(\frac{pos}{10000^{2i / d_{\text{model}}}}\right)
+$$
 
 ```Python
 class PositionalEncoding(nn.Module):
@@ -198,14 +190,6 @@ class PositionalEncoding(nn.Module):
 
 ### Notes
 
-|**位置**|**你的写法**|**问题**|
-|---|---|---|
-|super\(\)|super\(\.\.\.\)\_\_init\_\_\(\)|缺少 \.|
-|Sin / Cos|pos \* div\_term|pos 未定义，应为 position|
-|pe\.unsqueeze\(0\)|没有赋值|应写成 pe = pe\.unsqueeze\(0\)|
-|forward\(\)|def forward\(x\)|缺少 self|
-|dropout|return dropout\(\.\.\.\)|应使用 self\.dropout|
-
 利用 **Broadcasting（广播机制）**，实现所有位置与所有偶数维度频率缩放项的批量计算。
 
 ```Python
@@ -222,7 +206,11 @@ div_term = torch.exp(
 
 - div\_term：一维 Tensor，广播机制会自动在前面补维度，视为 \[1, d\_model // 2\]。
 
-两者相乘：$[max\_len,1]\times[1,d_{\text{model}}/2]$
+两者相乘：
+
+$$
+[\text{max\_len}, 1] \times [1, d_{\text{model}} / 2]
+$$
 
 **Broadcasting 从最后一个维度开始对齐，缺少的维度自动补在最前面。**
 
@@ -230,21 +218,29 @@ div_term = torch.exp(
 
 **标准 LayerNorm**
 
-$y = \gamma \frac{x - \mu}{\sqrt{Var(x)+\epsilon}} + \beta$
+$$
+y = \gamma \frac{x - \mu}{\sqrt{\mathrm{Var}(x) + \epsilon}} + \beta
+$$
 
 代码实现
 
-$y = \gamma \frac{x - \mu}{\sqrt{Var(x)}+\epsilon} + \beta$
+$$
+y = \gamma \frac{x - \mu}{\sqrt{\mathrm{Var}(x)} + \epsilon} + \beta
+$$
 
 **残差连接**
 
 Post\-Norm（原始 Transformer 采用）
 
-$LayerNorm(x + Sublayer(x))$
+$$
+\mathrm{LayerNorm}(x + \mathrm{Sublayer}(x))
+$$
 
 Pre\-Norm（代码实现）
 
-$x + Sublayer(LayerNorm(x))$
+$$
+x + \mathrm{Sublayer}(\mathrm{LayerNorm}(x))
+$$
 
 ```Python
 class LayerNorm(nn.Module):
@@ -290,7 +286,7 @@ class SublayerConnection(nn.Module):
 
 **定义一个 Encoder 层**，内部包含一个 Multi\-Head Self\-Attention 和一个 FFN，以及两组 Pre\-LN \+ 残差连接。
 
-![截屏2026\-11\-21 14\.47\.09\.png](./pictures/截屏2026-11-21%2014.47.09.png)
+<img src="./pictures/encoder_layer.png" alt="Encoder Layer" width="450">
 
 ```Python
 class EncoderLayer(nn.Module):
@@ -345,9 +341,11 @@ def func(x):
 
 **将多个 EncoderLayer 堆叠起来**，形成完整的 Transformer Encoder。
 
-![截屏2026\-11\-21 14\.48\.17\.png](./pictures/截屏2026-11-21%2014.48.17.png)
+<img src="./pictures/encoder_stack.png" alt="Encoder Stack" width="420">
 
-$Encoder = \underbrace{EncoderLayer_1 \rightarrow EncoderLayer_2 \rightarrow \cdots \rightarrow EncoderLayer_N}_{N\text{ 个编码层}} \rightarrow LayerNorm $
+$$
+\mathrm{Encoder} = \underbrace{\mathrm{EncoderLayer}_1 \rightarrow \mathrm{EncoderLayer}_2 \rightarrow \cdots \rightarrow \mathrm{EncoderLayer}_N}_{N\text{ 个编码层}} \rightarrow \mathrm{LayerNorm}
+$$
 
 ```Python
 class Encoder(nn.Module):
@@ -372,7 +370,7 @@ class Encoder(nn.Module):
 
 ## Decoder
 
-![截屏2026\-11\-21 15\.10\.28\.png](./pictures/截屏2026-11-21%2015.10.28%201.png)
+<img src="./pictures/decoder_stack.png" alt="Decoder Stack" width="420">
 
 ```Python
 class DecoderLayer(nn.Module):
@@ -432,7 +430,7 @@ class Decoder(nn.Module):
 
 输出层
 
-![截屏2026\-11\-21 15\.10\.28\.png](./pictures/截屏2026-11-21%2015.10.28.png)
+<img src="./pictures/generator_linear_softmax.png" alt="Generator Output Layer" width="400">
 
 ```Python
 class Generator(nn.Module):
@@ -460,9 +458,9 @@ class Generator(nn.Module):
 
 ## Transformer
 
-![截屏2026\-11\-21 15\.28\.57\.png](./pictures/截屏2026-11-21%2015.28.57.png)
+<img src="./pictures/transformer_architecture.png" alt="Transformer Architecture" width="420">
 
-![截屏2026\-11\-21 15\.30\.04\.png](./pictures/截屏2026-11-21%2015.30.04.png)
+<img src="./pictures/encoder_decoder_overview.png" alt="Encoder-Decoder Overview" width="620">
 
 ```Python
 class EncoderDecoder(nn.Module):
@@ -549,9 +547,9 @@ def make_model(
 
 # Data
 
-![b789c0b8f482964bdd21318758a8ee56\.png](./pictures/b789c0b8f482964bdd21318758a8ee56.png)
+<img src="./pictures/dataloader_pipeline.png" alt="DataLoader Pipeline" width="520">
 
-![88x14vSWgBr7WQgg1LBvMY\-71RXRC1MzY\-7K97bJAx6ngkc4z9BAn7xXJ1Qr24Aelnu8x382onWPH2DbQEqTNS1T\-XxQ4v15jABUVI0QBShucEFlhPdEoPm827Tch8e1\_m35\-E\_Iw\_jfbhuXdXzhZFVkZd015Q29Q2DTqGG3kh5KL\_wInS\-ijoROGHZFwjEW\.jpeg](./pictures/88x14vSWgBr7WQgg1LBvMY-71RXRC1MzY-7K97bJAx6ngkc4z9BAn7xXJ1Qr24Aelnu8x382onWPH2DbQEqTNS1T-XxQ4v15jABUVI0QBShucEFlhPdEoPm827Tch8e1_m35-E_Iw_jfbhuXdXzhZFVkZd015Q29Q2DTqGG3kh5KL_wInS-ijoROGHZFwjEW.jpeg)
+<img src="./pictures/dataloader_batching.jpeg" alt="DataLoader Batching" width="580">
 
 ## Tokenizer
 
@@ -905,13 +903,13 @@ def data_gen(V, batch_size, nbatches):
 
 ### Label Smoothing 
 
-> 传统的 One\-Hot 标签要求将正确类别的概率预测为 1，其他类别预测为 0
+> 传统的 One\-Hot 标签要求将正确类别的概率预测为 $$1$$，其他类别预测为 $$0$$
 > 
-> **Label Smoothing 是一种正则化技术，将原本 One\-Hot 标签中正确类别的概率从 1 降低到 **$1-\epsilon$**，并将剩余的 **$\epsilon$** 分配给其他类别（转换为平滑的概率分布），降低模型过度自信的倾向。**
+> **Label Smoothing** 是一种正则化技术，将原本 One\-Hot 标签中正确类别的概率从 $$1$$ 降低到 $$1 - \epsilon$$，并将剩余的 $$\epsilon$$ 分配给其他类别（转换为平滑的概率分布），降低模型过度自信的倾向。
 > 
-> **smoothing：平滑系数，**表示从正确类别原本的概率 1 中拿出多少概率，分配给其他类别。
+> **smoothing（平滑系数）**：表示从正确类别原本的概率 $$1$$ 中拿出多少概率，分配给其他类别。
 > 
-> **confidence：正确类别的目标概率，**$confidence=1-smoothing$
+> **confidence（正确类别的目标概率）**：$$\mathrm{confidence} = 1 - \mathrm{smoothing}$$
 > 
 > 
 
@@ -949,7 +947,13 @@ target = torch\.tensor\(\[4, 2, 5\]\)
 
 假设 Transformer 经过 Generator 后，输出下面的对数概率矩阵：
 
-$x= \begin{bmatrix} -2.0 & -1.2 & -3.0 & -2.1 & -0.3 & -2.5\\ -1.4 & -2.2 & -0.1 & -2.5 & -2.0 & -2.3\\ -1.8 & -1.5 & -3.1 & -2.2 & -2.0 & -0.4 \end{bmatrix} $
+$$
+x = \begin{bmatrix}
+-2.0 & -1.2 & -3.0 & -2.1 & -0.3 & -2.5 \\
+-1.4 & -2.2 & -0.1 & -2.5 & -2.0 & -2.3 \\
+-1.8 & -1.5 & -3.1 & -2.2 & -2.0 & -0.4
+\end{bmatrix}
+$$
 
 - 行：3 个待预测位置。
 
@@ -968,11 +972,17 @@ true_dist = x.data.clone()
 true_dist.fill_(self.smoothing / (self.size - 2))
 ```
 
-计算：$ \frac{0.1}{6-2}=0.025 $
+计算：$$\frac{0.1}{6 - 2} = 0.025$$
 
 所有元素都被覆盖成 0\.025：
 
-$true\_dist= \begin{bmatrix} .025&.025&.025&.025&.025&.025\\ .025&.025&.025&.025&.025&.025\\ .025&.025&.025&.025&.025&.025 \end{bmatrix} $
+$$
+\text{true\_dist} = \begin{bmatrix}
+.025 & .025 & .025 & .025 & .025 & .025 \\
+.025 & .025 & .025 & .025 & .025 & .025 \\
+.025 & .025 & .025 & .025 & .025 & .025
+\end{bmatrix}
+$$
 
 注意：原来 x 中的预测数值已经被覆盖了。
 
@@ -996,7 +1006,13 @@ target = \[4, 2, 5\]，因此：
 
 得到：
 
-$\begin{bmatrix} .025&.025&.025&.025&\boxed{.9}&.025\\ .025&.025&\boxed{.9}&.025&.025&.025\\ .025&.025&.025&.025&.025&\boxed{.9} \end{bmatrix} $
+$$
+\begin{bmatrix}
+.025 & .025 & .025 & .025 & \boxed{.9} & .025 \\
+.025 & .025 & \boxed{.9} & .025 & .025 & .025 \\
+.025 & .025 & .025 & .025 & .025 & \boxed{.9}
+\end{bmatrix}
+$$
 
 **第三步：清零 PAD 对应的整列**
 
@@ -1006,7 +1022,13 @@ true_dist[:, self.padding_idx] = 0
 
 `padding_idx=2`，所以将第 2 列全部清零：
 
-$\begin{bmatrix} .025&.025&\boxed{0}&.025&.9&.025\\ .025&.025&\boxed{0}&.025&.025&.025\\ .025&.025&\boxed{0}&.025&.025&.9 \end{bmatrix}$
+$$
+\begin{bmatrix}
+.025 & .025 & \boxed{0} & .025 & .9 & .025 \\
+.025 & .025 & \boxed{0} & .025 & .025 & .025 \\
+.025 & .025 & \boxed{0} & .025 & .025 & .9
+\end{bmatrix}
+$$
 
 **第四步：清零 Target 为 PAD 的整行**
 
@@ -1164,25 +1186,102 @@ subsequent_mask == 0
 
 将矩阵中等于 0 的位置变成 True，等于 1 的位置变成 False：
 
-$\begin{bmatrix} 1&1&1&1\\ 1&1&1&1\\ 1&1&1&1\\ 1&1&1&1 \end{bmatrix} \rightarrow \begin{bmatrix} 0&1&1&1\\ 0&0&1&1\\ 0&0&0&1\\ 0&0&0&0 \end{bmatrix} \rightarrow \begin{bmatrix} T&F&F&F\\ T&T&F&F\\ T&T&T&F\\ T&T&T&T \end{bmatrix}$
+$$
+\begin{bmatrix}
+1 & 1 & 1 & 1 \\
+1 & 1 & 1 & 1 \\
+1 & 1 & 1 & 1 \\
+1 & 1 & 1 & 1
+\end{bmatrix}
+\rightarrow
+\begin{bmatrix}
+0 & 1 & 1 & 1 \\
+0 & 0 & 1 & 1 \\
+0 & 0 & 0 & 1 \\
+0 & 0 & 0 & 0
+\end{bmatrix}
+\rightarrow
+\begin{bmatrix}
+T & F & F & F \\
+T & T & F & F \\
+T & T & T & F \\
+T & T & T & T
+\end{bmatrix}
+$$
 
-
-
-![截屏2026\-11\-22 20\.32\.10\.png](./pictures/截屏2026-11-22%2020.32.10.png)
+<img src="./pictures/subsequent_mask.png" alt="Subsequent Mask" width="420">
 
 ```Python
+import torch
 
+def subsequent_mask(size, device=None):
+    # 生成因果 Mask
+    attn_shape = (1, size, size)
+
+    subsequent_mask = torch.triu(
+        torch.ones(attn_shape, dtype=torch.bool, device=device),
+        diagonal=1
+    )
+    return subsequent_mask == 0
+
+class Batch:
+    def __init__(self, src, tgt=None, pad=2):  # 2 = <blank>
+        # 保存 Encoder 的输入序列
+        self.src = src         # src.shape = [batch_size, src_len]
+        # 生成 Source Padding Mask
+        self.src_mask = (src != pad).unsqueeze(-2)  # src_mask.shape = [batch_size, 1, src_len]
+
+        # 如果提供了 Target，则进行训练数据处理
+        if tgt is not None:
+            # tgt = [[BOS, I, love, AI, EOS]]
+            # 输入 [[BOS, I, love, AI]] -> 预测 [[I, love, AI, EOS]]
+           
+            # Decoder 输入去掉 EOS
+            self.tgt = tgt[:, :-1]
+
+            # 训练目标去掉 BOS
+            self.tgt_y = tgt[:, 1:]
+
+            # 生成 Target Mask
+            # 同时屏蔽 Padding Token 和未来 Token
+            self.tgt_mask = self.make_std_mask(self.tgt, pad)
+
+            # 统计训练目标中非 Padding Token 的数量，用于后续 Loss 归一化
+            self.ntokens = (self.tgt_y != pad).sum()
+
+    @staticmethod
+    def make_std_mask(tgt, pad):
+        # 生成 Target Padding Mask
+        # shape = [batch_size, 1, tgt_len]
+        tgt_mask = (tgt != pad).unsqueeze(-2)
+
+        # 将 Padding Mask 与因果 Mask 结合
+        # &：逻辑 AND
+        subsequent = subsequent_mask(
+            tgt.size(-1),
+            device=tgt.device
+        )
+
+        tgt_mask = tgt_mask & subsequent
+        return tgt_mask
 ```
 
 ## Optimizer
 
 实现 **Transformer 的动态学习率调整策略（Learning Rate Schedule）**，也就是根据训练步数动态计算当前应该使用的学习率。
 
-$ lr=d_{\text{model}}^{-0.5} \cdot \min \left( step^{-0.5}, step\cdot warmup^{-1.5} \right) \cdot factor$
+$$
+\mathrm{lr} = d_{\text{model}}^{-0.5} \cdot \min\left(\mathrm{step}^{-0.5},\ \mathrm{step} \cdot \mathrm{warmup}^{-1.5}\right) \cdot \mathrm{factor}
+$$
 
 **Transformer 使用先线性 Warmup、再按步数平方根倒数衰减的动态学习率策略。**
 
-$lr\propto \begin{cases} step & step\leq warmup\\ 1/\sqrt{step} & step>warmup \end{cases} $
+$$
+\mathrm{lr} \propto \begin{cases}
+\mathrm{step}, & \mathrm{step} \leq \mathrm{warmup} \\
+1 / \sqrt{\mathrm{step}}, & \mathrm{step} > \mathrm{warmup}
+\end{cases}
+$$
 
 **阶段一：Warmup**
 
@@ -1192,7 +1291,7 @@ $lr\propto \begin{cases} step & step\leq warmup\\ 1/\sqrt{step} & step>warmup \e
 
 **阶段二：Decay**
 
-- 学习率按照 $1/\sqrt{step}$ 衰减。
+- 学习率按照 $$1 / \sqrt{\mathrm{step}}$$ 衰减。
 
 - 随训练进行逐渐减小学习率。
 
