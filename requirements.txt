@@ -1,0 +1,10 @@
+# PyTorch
+torch==2.3.0
+torchtext==0.18.0
+torchdata==0.7.1
+
+# NLP
+spacy>=3.7,<4.0
+
+# Numerical computing
+numpy<2
