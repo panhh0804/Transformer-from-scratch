@@ -216,6 +216,10 @@ $$
 \mathrm{PE}_{(pos, 2i+1)} = \cos\left(\frac{pos}{10000^{2i / d_{\text{model}}}}\right)
 $$
 
+<p align="center">
+  <img src="./pictures/viz_positional_encoding.png" alt="Positional Encoding Visualization" width="640">
+</p>
+
 ```Python
 class PositionalEncoding(nn.Module):
     def __init__(self, d_model, dropout, max_len = 5000):
@@ -1172,6 +1176,10 @@ return self.criterion(x, true_dist.clone().detach())
 
 比较模型预测分布和目标分布，计算 KL 散度。
 
+<p align="center">
+  <img src="./pictures/viz_label_smoothing.png" alt="Label Smoothing Visualization" width="700">
+</p>
+
 ### Loss 实现
 
 ```Python
@@ -1316,7 +1324,7 @@ T & T & T & T
 $$
 
 <p align="center">
-  <img src="./pictures/subsequent_mask.png" alt="Subsequent Mask" width="420">
+  <img src="./pictures/viz_decoder_masks.png" alt="Decoder Masks Visualization" width="700">
 </p>
 
 ```Python
@@ -1406,6 +1414,10 @@ $$
 $$
 
 - 随训练进行逐渐减小学习率。
+
+<p align="center">
+  <img src="./pictures/viz_lr_schedule.png" alt="Noam Learning Rate Schedule" width="600">
+</p>
 
 ```Python
 def rate(step, model_size, factor, warmup):
@@ -1918,24 +1930,42 @@ if __name__ == "__main__":
     model = load_trained_model()
 ```
 
-# 机制可视化与实验脚本
+# 可视化模块
 
 参考 *The Annotated Transformer*，项目在 `visualization/` 包与根目录脚本中提供了核心机制可视化与注意力权重分析工具，用于直观观察 Transformer 内部各组件的数值规律与对齐行为。
 
-## 1. 核心机制可视化（`visualization/mechanism_plots.py`）
+1. 核心机制可视化（`visualization/mechanism_plots.py`）
 
 - **因果掩码与联合掩码（`plot_subsequent_mask`）**：对比纯下三角因果掩码 `subsequent_mask` 与 `Batch.make_std_mask` 生成的联合掩码矩阵，展示解码器如何在并行训练中同时屏蔽未来位置与末尾 `<pad>` 位置。
 - **正弦位置编码（`plot_positional_encoding`）**：绘制不同特征维度随序列位置变化的正弦与余弦波形，以及完整的二维位置编码矩阵热力图，展示低维高频振荡到高维低频变化的几何波长分布。
 - **Noam 学习率调度（`plot_lr_schedule`）**：对比不同模型维度与预热步数配置下的学习率变化曲线，直观展示前 `warmup` 步的线性增长阶段与后续按步数逆平方根衰减的阶段。
 - **标签平滑正则化（`plot_label_smoothing`）**：展示 `LabelSmoothing` 生成的平滑目标概率分布矩阵（含 `<blank>` 类别置零与 Padding 行整行屏蔽），并绘制预测置信度持续升高时 KL 散度损失的回升曲线，说明标签平滑抑制模型过度自信的机制。
 
-## 2. 多头注意力可视化与复制任务（`visualization/attention_viz.py` & `run_copy_task.py`）
+2. 多头注意力可视化与复制任务（`visualization/attention_viz.py` & `run_copy_task.py`）
 
-`MultiHeadedAttention` 在前向传播时会将归一化后的注意力权重保存在 `self.attn` 属性中。`visualization/attention_viz.py` 在评估模式下提取指定层的注意力张量并绘制多头网格热力图：
+`MultiHeadedAttention` 在前向传播时会将归一化后的注意力权重保存在 `self.attn` 属性中。`visualization/attention_viz.py` 在评估模式下提取指定层的注意力张量并绘制多头网格热力图。以合成复制任务（`python run_copy_task.py`）训练收敛后的模型为例：
+
+<p align="center">
+  <img src="./pictures/viz_copy_task_loss.png" alt="Copy Task Training Loss" width="560">
+</p>
 
 - **Encoder Self-Attention（`viz_encoder_self`）**：展示源序列各位置之间的上下文交互权重；
+
+<p align="center">
+  <img src="./pictures/viz_copy_encoder_self_attn.png" alt="Copy Task Encoder Self-Attention" width="720">
+</p>
+
 - **Decoder Masked Self-Attention（`viz_decoder_self`）**：展示目标序列内部的下三角自回归依赖结构；
-- **Decoder-Encoder Cross-Attention（`viz_decoder_src`）**：展示解码器在每个预测步对源序列对应位置的对齐权重。在合成复制任务（`python run_copy_task.py`）训练收敛后，交叉注意力热力图会呈现出清晰的逐位对角线对齐结构。
+
+<p align="center">
+  <img src="./pictures/viz_copy_decoder_self_attn.png" alt="Copy Task Decoder Masked Self-Attention" width="720">
+</p>
+
+- **Decoder-Encoder Cross-Attention（`viz_decoder_src`）**：展示解码器在每个预测步对源序列对应位置的对齐权重。在合成复制任务训练收敛后，交叉注意力热力图会呈现出清晰的逐位对角线对齐结构。
+
+<p align="center">
+  <img src="./pictures/viz_copy_cross_attn.png" alt="Copy Task Cross-Attention" width="720">
+</p>
 
 常用命令行参数示例：
 

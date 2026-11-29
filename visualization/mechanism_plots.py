@@ -103,7 +103,7 @@ def plot_positional_encoding(d_model=20, max_len=100, dims=(4, 5, 6, 7), save_pa
     ax_top.grid(True, linestyle="--", alpha=0.35)
     ax_top.legend(loc="upper right", ncol=len(dims), frameon=True, fontsize=9)
 
-    im = ax_bot.imshow(mat.T, cmap="RdBu_r", vmin=-1.0, vmax=1.0, aspect="auto", origin="lower")
+    im = ax_bot.imshow(mat.T, cmap="Blues", vmin=-1.0, vmax=1.0, aspect="auto", origin="lower")
     ax_bot.set_title(
         f"2D Positional Encoding Matrix Heatmap (max_len={max_len}, d_model={pe_matrix_dim})",
         fontsize=12,
