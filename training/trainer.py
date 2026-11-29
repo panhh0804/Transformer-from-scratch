@@ -2,7 +2,6 @@ import time
 import torch
 from dataclasses import dataclass
 
-# 记录训练过程中的状态
 @dataclass
 class TrainState:
     step: int = 0       # 累计处理的 Batch 数
